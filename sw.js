@@ -1,5 +1,5 @@
 // Jen pro vlastní hosting: po prvním otevření funguje aplikace i bez signálu.
-const C = 'schovka-7', F = ['./', 'index.html', 'app.js', 'data.json', 'base.jpg', 'leaflet.js', 'leaflet.css'];
+const C = 'schovka-9', F = ['./', 'index.html', 'app.js', 'data.json', 'base.jpg', 'leaflet.js', 'leaflet.css'];
 self.addEventListener('install', e => e.waitUntil(caches.open(C).then(c => c.addAll(F)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {

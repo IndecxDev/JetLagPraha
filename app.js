@@ -43,12 +43,18 @@ function load(o) { const f = fresh(); if (o && o.v === 1) { S = { ...f, ...o, cf
 function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
 let sayT; function say(t) { $('say').textContent = t; clearTimeout(sayT); sayT = setTimeout(() => $('say').textContent = '', 3200); }
 
-/* ---------- Geometrie v metrech (místní rovina, chyba pod 0,2 %) ---------- */
-const LA0 = 50.08, LO0 = 14.45, KY = 111231, KX = 71577;
-const xy = p => [(p[1] - LO0) * KX, (p[0] - LA0) * KY], ll = q => [LA0 + q[1] / KY, LO0 + q[0] / KX];
+/* ---------- Geometrie v metrech: příčný Mercator na elipsoidu WGS84 se středem v Praze, zkreslení pod 0,001 % ---------- */
+const LA0 = 50.08, LO0 = 14.45, RD = Math.PI / 180, EA = 6378137, E2 = .00669437999014, EP = E2 / (1 - E2);
+const mer = f => EA * ((1 - E2 / 4 - 3 * E2 ** 2 / 64 - 5 * E2 ** 3 / 256) * f - (3 * E2 / 8 + 3 * E2 ** 2 / 32 + 45 * E2 ** 3 / 1024) * Math.sin(2 * f) + (15 * E2 ** 2 / 256 + 45 * E2 ** 3 / 1024) * Math.sin(4 * f) - 35 * E2 ** 3 / 3072 * Math.sin(6 * f)), M0 = mer(LA0 * RD);
+const xy = p => { const f = p[0] * RD, s = Math.sin(f), c = Math.cos(f), T = (s / c) ** 2, C = EP * c * c, A = (p[1] - LO0) * RD * c, n = EA / Math.sqrt(1 - E2 * s * s);
+  return [n * (A + (1 - T + C) * A ** 3 / 6 + (5 - 18 * T + T * T + 72 * C - 58 * EP) * A ** 5 / 120), mer(f) - M0 + n * s / c * (A * A / 2 + (5 - T + 9 * C + 4 * C * C) * A ** 4 / 24)]; };
+const ll = q => { let f = LA0 * RD + q[1] / 6.37e6; for (let i = 0; i < 3; i++) { const s = Math.sin(f); f += (q[1] + M0 - mer(f)) * (1 - E2 * s * s) ** 1.5 / EA / (1 - E2); }
+  const s = Math.sin(f), c = Math.cos(f), T = (s / c) ** 2, C = EP * c * c, n = EA / Math.sqrt(1 - E2 * s * s), r = EA * (1 - E2) / (1 - E2 * s * s) ** 1.5, d = q[0] / n;
+  return [(f - n * s / c / r * (d * d / 2 - (5 + 3 * T + 10 * C - 4 * C * C - 9 * EP) * d ** 4 / 24)) / RD, LO0 + (d - (1 + 2 * T + C) * d ** 3 / 6 + (5 - 2 * C + 28 * T) * d ** 5 / 120) / c / RD]; };
+const lls = r => r.flatMap((a, i) => { const b = r[(i + 1) % r.length], n = Math.ceil(d2(a, b) / 2000) || 1; return Array.from({ length: n }, (_, k) => ll([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n])); }); // dlouhé hrany po 2 km, aby na mapě seděly
 const d2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]), far = (p, q) => d2(xy(p), xy(q));
 const BOX = [[-6e4, -6e4], [6e4, -6e4], [6e4, 6e4], [-6e4, 6e4]];
-const circle = (c, r) => Array.from({ length: 128 }, (_, i) => [c[0] + r * Math.cos(i * Math.PI / 64), c[1] + r * Math.sin(i * Math.PI / 64)]);
+const circle = (c, r) => Array.from({ length: 360 }, (_, i) => [c[0] + r * Math.cos(i * RD), c[1] + r * Math.sin(i * RD)]);
 function closer(poly, a, b) { // část konvexního mnohoúhelníku, která je blíž k a než k b
   const nx = b[0] - a[0], ny = b[1] - a[1], c = (nx * (a[0] + b[0]) + ny * (a[1] + b[1])) / 2, f = p => nx * p[0] + ny * p[1] - c, out = [];
   poly.forEach((p, i) => {
@@ -81,7 +87,7 @@ function places(k, all) {
 const nearest = (list, p) => list.reduce((b, x) => { const d = far(p, x.p); return !b || d < b.d ? { ...x, d } : b; }, null);
 function areaOf(k, p) { const q = xy(p); for (const n in AREA[k]) if (inside(q, AREA[k][n])) return n; return null; }
 const nearStop = p => nearest(D.stops.map(s => s.o), p);
-const poiHash = () => { let h = 7; for (const c of JSON.stringify([Object.entries(S.off).sort(), S.add, S.cfg.zone, S.cfg.gap, S.cfg.day, S.cfg.start, S.cfg.end, S.cfg.near])) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h.toString(36); };
+const poiHash = () => { let h = 7; for (const c of JSON.stringify([D.v, Object.entries(S.off).sort(), S.add, S.cfg.zone, S.cfg.gap, S.cfg.day, S.cfg.start, S.cfg.end, S.cfg.near])) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h.toString(36); };
 
 // Vlastnosti zastávky pro kategorii Okolí
 const TYP = ['metro', 'vlak', 'tramvaj', 'autobus', 'přívoz nebo lanovka'];
@@ -100,7 +106,7 @@ const optsOf = q => q.k === 'blizka' ? q.t.map(n => stopIx[n]).filter(Boolean) :
 /* ---------- Otázky ---------- */
 const isPlace = k => k === 'metro' || PLACES.includes(k);
 function makeQ(c, key, p) { // sestaví otázku pro polohu hledačů
-  const r5 = a => [+a[0].toFixed(5), +a[1].toFixed(5)]; p = r5(p);
+  const r5 = a => [+a[0].toFixed(6), +a[1].toFixed(6)]; p = r5(p);
   if (c === 'radar') return { c, r: key, p };
   if (c === 'teplo') return S.th ? { c, d: S.th.d, a: S.th.p, b: p } : null;
   if (c === 'foto') return { c, k: key };
@@ -229,7 +235,7 @@ async function copy(t, ok) {
 
 /* ---------- Mapa ---------- */
 const G = {}; let base, live, preR;
-const merc = r => r.map(ll).map(([a, o]) => [(o + 180) / 360, (1 - Math.asinh(Math.tan(a * Math.PI / 180)) / Math.PI) / 2]);
+const merc = r => lls(r).map(([a, o]) => [(o + 180) / 360, (1 - Math.asinh(Math.tan(a * Math.PI / 180)) / Math.PI) / 2]);
 let clips = [];
 const Shade = L.GridLayer.extend({ createTile(c) {
   const t = document.createElement('canvas'), k = Math.min(2, devicePixelRatio || 1), s = 256; t.width = t.height = s * k; const g = t.getContext('2d'); g.scale(k, k);
@@ -258,13 +264,13 @@ function drawClips() {
 const here = () => { const c = map.getCenter(); return [c.lat, c.lng]; };
 function drawPreview() {
   G.pre.clearLayers(); const st = { renderer: preR, color: '#1268d6', weight: 3, dashArray: '7 6', fillOpacity: .08, interactive: false };
-  if (S.my && stopIx[S.my] && tab === 'reply') L.polygon(circle(stopIx[S.my].q, S.cfg.zone).map(ll), { color: '#17161c', weight: 3, fillOpacity: .08, interactive: false, renderer: preR }).addTo(G.pre);
+  if (S.my && stopIx[S.my] && tab === 'reply') L.polygon(lls(circle(stopIx[S.my].q, S.cfg.zone)), { color: '#17161c', weight: 3, fillOpacity: .08, interactive: false, renderer: preR }).addTo(G.pre);
   if (S.th) { L.circleMarker(S.th.p, { radius: 7, color: '#fff', weight: 2, fillColor: '#1268d6', fillOpacity: 1, interactive: false, renderer: preR }).addTo(G.pre); if (tab === 'ask' && !S.pend) L.polyline([S.th.p, here()], { ...st, dashArray: null, weight: 2 }).addTo(G.pre); }
   let q = tab === 'ask' ? S.pend || draft() : tab === 'reply' && inbox ? inbox.q : null; if (!q) return;
   if (q.c === 'teplo' && far(q.a, q.b) < 1) return;
   if (q.p && (S.pend || tab === 'reply')) L.circleMarker(q.p, { radius: 7, color: '#fff', weight: 2, fillColor: '#1268d6', fillOpacity: 1, interactive: false, renderer: preR }).addTo(G.pre);
-  if (named(q)) { const c = circle(xy(q.p), q.r), at = optsOf(q); L.polygon(c.map(ll), st).addTo(G.pre); at.forEach(x => { L.polygon(cell(c, xy(x.p), at.map(y => xy(y.p))).map(ll), { ...st, weight: 1.5 }).addTo(G.pre); if (q.c === 'chap') L.marker(x.p, { icon: pin(q.k), interactive: false }).addTo(G.pre); else L.circleMarker(x.p, { radius: 9, color: '#1268d6', weight: 3, fill: false, interactive: false, renderer: preR }).addTo(G.pre); }); return; }
-  const e = effect(q, 'y'); if (e && e.rings) L.polygon(e.rings.map(r => r.map(ll)), st).addTo(G.pre);
+  if (named(q)) { const c = circle(xy(q.p), q.r), at = optsOf(q); L.polygon(lls(c), st).addTo(G.pre); at.forEach(x => { L.polygon(lls(cell(c, xy(x.p), at.map(y => xy(y.p)))), { ...st, weight: 1.5 }).addTo(G.pre); if (q.c === 'chap') L.marker(x.p, { icon: pin(q.k), interactive: false }).addTo(G.pre); else L.circleMarker(x.p, { radius: 9, color: '#1268d6', weight: 3, fill: false, interactive: false, renderer: preR }).addTo(G.pre); }); return; }
+  const e = effect(q, 'y'); if (e && e.rings) L.polygon(e.rings.map(lls), st).addTo(G.pre);
   if (isPlace(q.k)) { const x = places(q.k, true).find(x => x.n === q.ref); if (x) L.marker(x.p, { icon: pin(q.k), interactive: false }).addTo(G.pre); }
 }
 function whereAmI() { const p = here(), s = nearStop(p), o = areaOf('obvod', p); $('where').textContent = `${s.n} ${dist(s.d)}, ${o || 'mimo Prahu'}`.replace(/ (?=\d+$|m,|km,)/g, '\u00a0'); }
@@ -346,7 +352,7 @@ function vSet() {
     <h2>Odměny</h2><p class="mute">Zápis 4/2 znamená: lízni 4 karty, nech si 2.</p><div class="rw"><span></span><small>ano, tepleji</small><small>ne, chladněji</small></div>${Object.entries(R).map(([k, t]) => `<div class="rw"><span>${t}</span><input id="r-${k}-0" data-c="rew" data-v="${k}|0" value="${esc(c.rew[k][0])}" aria-label="${t}, příznivá">${k[0] === 'f' ? '<span></span>' : `<input id="r-${k}-1" data-c="rew" data-v="${k}|1" value="${esc(c.rew[k][1])}" aria-label="${t}, záporná">`}</div>`).join('')}
     <h2>Otázky na shodu</h2>${m('shoda', ['obvod', 'cast', 'metro', 'linka', 'prvni', 'pismena', 'most', 'nemocnice', 'kino', 'knihovna', 'muzeum', 'vez', 'ulice'])}<h2>Otázky na okolí</h2>${m('okoli', ['sousede', 'pocet', 'druhy', 'spolecna', 'blizka'])}
     <h2>Výchozí stav</h2><button type="button" data-a="reset">Obnovit výchozí pravidla</button>
-    <p class="mute">Zastávky, linky a intervaly: jízdní řády CIS JŘ platné 16., 19. a 20. prosince 2026. Místa: © přispěvatelé OpenStreetMap, prosinec 2026. Hranice městských částí: IPR Praha. Neoficiální pomůcka pro soukromou hru.</p>`;
+    <p class="mute">Zastávky, linky a intervaly: jízdní řády CIS JŘ platné 16., 19. a 20. prosince 2026. Místa: © přispěvatelé OpenStreetMap, prosinec 2026. Hranice městských částí: IPR Praha, změny do prosince 2026 podle OpenStreetMap. Neoficiální pomůcka pro soukromou hru.</p>`;
 }
 function render(keep) {
   $('tabs').innerHTML = Object.entries(TABS).map(([k, t]) => `<button type="button" role="tab" data-a="tab" data-v="${k}" aria-selected="${tab === k}">${t}</button>`).join('');
@@ -365,7 +371,7 @@ const ACT = {
   tab(v) { tab = v; arm = 0; $('body').scrollTop = 0; render(); drawPreview(); if ($('panel').classList.contains('shut')) fold(); },
   cat(v) { cat = v; const p = pool(v), u = usedSet(v), i = p.findIndex(x => !u.has(v + '|' + x)); if (v === 'radar' || v === 'teplo') pick[v] = Math.max(0, i); else if (!p.includes(pick[v])) pick[v] = p[Math.max(0, i)]; render(); drawPreview(); },
   pick(v) { pick[cat] = cat === 'radar' || cat === 'teplo' ? +v : v; if (cat === 'teplo' && S.th) S.th.d = S.cfg.teplo[v]; if (v === 'linka' && !pick.linka) pick.linka = nearStop(here()).lines[0] || ''; save(); render(); drawPreview(); },
-  th() { const p = here(); S.th = { p: [+p[0].toFixed(5), +p[1].toFixed(5)], d: S.cfg.teplo[pick.teplo] || S.cfg.teplo[0] }; save(); render(); drawPreview(); copy(`Začínáme teploměr ${dist(S.th.d)}. Start: ${S.th.p.join(', ')}`, 'Start uložen a zkopírován'); },
+  th() { const p = here(); S.th = { p: [+p[0].toFixed(6), +p[1].toFixed(6)], d: S.cfg.teplo[pick.teplo] || S.cfg.teplo[0] }; save(); render(); drawPreview(); copy(`Začínáme teploměr ${dist(S.th.d)}. Start: ${S.th.p.join(', ')}`, 'Start uložen a zkopírován'); },
   thx() { S.th = null; save(); render(); drawPreview(); },
   send() { const q = draft(); S.pend = q; save(); render(); drawPreview(); copy(qMsg(q), 'Otázka zkopírována, pošlete ji schovávači'); },
   recopy() { copy(qMsg(S.pend), 'Otázka zkopírována'); }, cancel() { S.pend = null; save(); render(); drawPreview(); },
@@ -377,7 +383,7 @@ const ACT = {
   undo() { S.hist.pop(); refresh(); }, del(v) { S.hist.splice(v, 1); refresh(); }, fly(v) { goTo(stopIx[v].p, 14); }, back(v) { delete S.out[v]; refresh(); },
   share() { const { my, lay, pend, th, ...s } = S; copy('Schovka Praha, celá hra:\n' + pack({ t: 's', s }), 'Hra zkopírována'); },
   new() { if (!arm) { arm = 1; render(); return; } arm = 0; S.hist = []; S.out = {}; S.pend = S.th = S.my = null; inbox = null; refresh(); say('Nové kolo začíná'); },
-  addp(k) { const n = $('new-' + k).value.trim(); if (!n || places(k, true).some(x => x.n === n)) return say(n ? 'Takové místo už existuje' : 'Napište název'); const p = here(); S.add.push([k, n, +p[0].toFixed(5), +p[1].toFixed(5)]); S.lay[k] = 1; openK = k; drawLayers(); refresh(); },
+  addp(k) { const n = $('new-' + k).value.trim(); if (!n || places(k, true).some(x => x.n === n)) return say(n ? 'Takové místo už existuje' : 'Napište název'); const p = here(); S.add.push([k, n, +p[0].toFixed(6), +p[1].toFixed(6)]); S.lay[k] = 1; openK = k; drawLayers(); refresh(); },
   rmp(v) { const [k, n] = v.split('|'); S.add = S.add.filter(a => !(a[0] === k && a[1] === n)); drawLayers(); refresh(); },
   reset() { S.cfg = clone(DEF); refresh(); say('Výchozí pravidla obnovena'); },
   gps() {
@@ -427,7 +433,7 @@ async function start(hot) {
   const met = new Set(D.metro.map(m => m[0]));
   D.stops.forEach(s => { const o = s.o = { n: s[0], p: [s[1], s[2]], q: xy([s[1], s[2]]), lines: s[3] ? s[3].split(',') : [], gap: s[4], metro: met.has(s[0]) }; stopIx[o.n] = o; });
   if (S.my && !stopIx[S.my]) S.my = null;
-  map = L.map('map', { zoomControl: false, minZoom: 10, maxZoom: 18, maxBounds: [[49.8, 13.95], [50.32, 15.0]], zoomSnap: .5, touchZoom: 'center', scrollWheelZoom: 'center', doubleClickZoom: 'center', renderer: L.canvas({ padding: .5 }) }).setView([50.0785, 14.4425], 12);
+  map = L.map('map', { zoomControl: false, minZoom: 10, maxZoom: 18, maxBounds: [[49.8, 13.95], [50.32, 15.0]], zoomSnap: .5, renderer: L.canvas({ padding: .5 }) }).setView([50.0785, 14.4425], 12);
   L.control.zoom({ position: 'topright', zoomInTitle: 'Přiblížit', zoomOutTitle: 'Oddálit' }).addTo(map); L.control.scale({ imperial: false, position: 'topleft' }).addTo(map); map.attributionControl.setPrefix('').addAttribution('© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>');
   base = L.imageOverlay('base.jpg', D.base, { pane: 'tilePane' }).addTo(map);
   const im = new Image(); im.onload = () => { live = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map); live.once('load', () => base.remove()); }; im.src = 'https://tile.openstreetmap.org/11/1106/693.png'; // živé dlaždice jen tam, kde je stránka smí načíst
@@ -440,7 +446,9 @@ async function start(hot) {
   drawLayers(); refresh(); whereAmI(); $('load').remove();
   // Během zoomu zónu zvětšuje sám Leaflet. Překreslit ji smíme až potom, jinak by se měřítko započítalo dvakrát.
   let raf = 0, zooming = false; map.on('zoomstart', () => { zooming = true; G.lab.clearLayers(); }); map.on('zoomend', () => { zooming = false; drawPreview(); });
-  map.on('move', () => { if (!raf && !zooming) raf = requestAnimationFrame(() => { raf = 0; if (!zooming) drawPreview(); }); });
+  // radar drží střed mapy, i když se přibližuje ke kurzoru nebo prstům; ostatní zóny patří k místům na mapě
+  map.on('zoomanim', e => { if (tab === 'ask' && !S.pend && !S.th && cat === 'radar') preR._updateTransform(map.getCenter(), e.zoom); });
+  map.on('move', () => { if (!raf && !map._animatingZoom) raf = requestAnimationFrame(() => { raf = 0; if (map._animatingZoom) return; if (zooming) preR._reset(); drawPreview(); }); });
   map.on('moveend', () => { whereAmI(); drawStops(); const f = document.activeElement; if ((tab === 'ask' && !S.pend || tab === 'reply') && !(f && /INPUT|TEXTAREA/.test(f.tagName) && f.value)) render(); });
   new ResizeObserver(() => map.invalidateSize({ animate: false })).observe($('map'));
   window.claude?.hot?.snapshot?.(() => S);
