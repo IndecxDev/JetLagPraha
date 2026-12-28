@@ -228,7 +228,7 @@ async function copy(t, ok) {
 }
 
 /* ---------- Mapa ---------- */
-const G = {}; let base, live;
+const G = {}; let base, live, preR;
 const merc = r => r.map(ll).map(([a, o]) => [(o + 180) / 360, (1 - Math.asinh(Math.tan(a * Math.PI / 180)) / Math.PI) / 2]);
 let clips = [];
 const Shade = L.GridLayer.extend({ createTile(c) {
@@ -257,13 +257,13 @@ function drawClips() {
 }
 const here = () => { const c = map.getCenter(); return [c.lat, c.lng]; };
 function drawPreview() {
-  G.pre.clearLayers(); const st = { color: '#1268d6', weight: 3, dashArray: '7 6', fillOpacity: .08, interactive: false };
-  if (S.my && stopIx[S.my] && tab === 'reply') L.polygon(circle(stopIx[S.my].q, S.cfg.zone).map(ll), { color: '#17161c', weight: 3, fillOpacity: .08, interactive: false }).addTo(G.pre);
-  if (S.th) { L.circleMarker(S.th.p, { radius: 7, color: '#fff', weight: 2, fillColor: '#1268d6', fillOpacity: 1, interactive: false }).addTo(G.pre); if (tab === 'ask' && !S.pend) L.polyline([S.th.p, here()], { ...st, dashArray: null, weight: 2 }).addTo(G.pre); }
+  G.pre.clearLayers(); const st = { renderer: preR, color: '#1268d6', weight: 3, dashArray: '7 6', fillOpacity: .08, interactive: false };
+  if (S.my && stopIx[S.my] && tab === 'reply') L.polygon(circle(stopIx[S.my].q, S.cfg.zone).map(ll), { color: '#17161c', weight: 3, fillOpacity: .08, interactive: false, renderer: preR }).addTo(G.pre);
+  if (S.th) { L.circleMarker(S.th.p, { radius: 7, color: '#fff', weight: 2, fillColor: '#1268d6', fillOpacity: 1, interactive: false, renderer: preR }).addTo(G.pre); if (tab === 'ask' && !S.pend) L.polyline([S.th.p, here()], { ...st, dashArray: null, weight: 2 }).addTo(G.pre); }
   let q = tab === 'ask' ? S.pend || draft() : tab === 'reply' && inbox ? inbox.q : null; if (!q) return;
   if (q.c === 'teplo' && far(q.a, q.b) < 1) return;
-  if (q.p && (S.pend || tab === 'reply')) L.circleMarker(q.p, { radius: 7, color: '#fff', weight: 2, fillColor: '#1268d6', fillOpacity: 1, interactive: false }).addTo(G.pre);
-  if (named(q)) { const c = circle(xy(q.p), q.r), at = optsOf(q); L.polygon(c.map(ll), st).addTo(G.pre); at.forEach(x => { L.polygon(cell(c, xy(x.p), at.map(y => xy(y.p))).map(ll), { ...st, weight: 1.5 }).addTo(G.pre); if (q.c === 'chap') L.marker(x.p, { icon: pin(q.k), interactive: false }).addTo(G.pre); else L.circleMarker(x.p, { radius: 9, color: '#1268d6', weight: 3, fill: false, interactive: false }).addTo(G.pre); }); return; }
+  if (q.p && (S.pend || tab === 'reply')) L.circleMarker(q.p, { radius: 7, color: '#fff', weight: 2, fillColor: '#1268d6', fillOpacity: 1, interactive: false, renderer: preR }).addTo(G.pre);
+  if (named(q)) { const c = circle(xy(q.p), q.r), at = optsOf(q); L.polygon(c.map(ll), st).addTo(G.pre); at.forEach(x => { L.polygon(cell(c, xy(x.p), at.map(y => xy(y.p))).map(ll), { ...st, weight: 1.5 }).addTo(G.pre); if (q.c === 'chap') L.marker(x.p, { icon: pin(q.k), interactive: false }).addTo(G.pre); else L.circleMarker(x.p, { radius: 9, color: '#1268d6', weight: 3, fill: false, interactive: false, renderer: preR }).addTo(G.pre); }); return; }
   const e = effect(q, 'y'); if (e && e.rings) L.polygon(e.rings.map(r => r.map(ll)), st).addTo(G.pre);
   if (isPlace(q.k)) { const x = places(q.k, true).find(x => x.n === q.ref); if (x) L.marker(x.p, { icon: pin(q.k), interactive: false }).addTo(G.pre); }
 }
@@ -427,17 +427,20 @@ async function start(hot) {
   const met = new Set(D.metro.map(m => m[0]));
   D.stops.forEach(s => { const o = s.o = { n: s[0], p: [s[1], s[2]], q: xy([s[1], s[2]]), lines: s[3] ? s[3].split(',') : [], gap: s[4], metro: met.has(s[0]) }; stopIx[o.n] = o; });
   if (S.my && !stopIx[S.my]) S.my = null;
-  map = L.map('map', { zoomControl: false, minZoom: 10, maxZoom: 18, maxBounds: [[49.8, 13.95], [50.32, 15.0]], zoomSnap: .5, preferCanvas: true }).setView([50.0785, 14.4425], 12);
+  map = L.map('map', { zoomControl: false, minZoom: 10, maxZoom: 18, maxBounds: [[49.8, 13.95], [50.32, 15.0]], zoomSnap: .5, touchZoom: 'center', scrollWheelZoom: 'center', doubleClickZoom: 'center', renderer: L.canvas({ padding: .5 }) }).setView([50.0785, 14.4425], 12);
   L.control.zoom({ position: 'topright', zoomInTitle: 'Přiblížit', zoomOutTitle: 'Oddálit' }).addTo(map); L.control.scale({ imperial: false, position: 'topleft' }).addTo(map); map.attributionControl.setPrefix('').addAttribution('© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>');
   base = L.imageOverlay('base.jpg', D.base, { pane: 'tilePane' }).addTo(map);
   const im = new Image(); im.onload = () => { live = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map); live.once('load', () => base.remove()); }; im.src = 'https://tile.openstreetmap.org/11/1106/693.png'; // živé dlaždice jen tam, kde je stránka smí načíst
   map.createPane('shade').style.cssText = 'z-index:350;pointer-events:none'; map.createPane('dots').style.zIndex = 420; map.createPane('pre').style.cssText = 'z-index:410;pointer-events:none';
+  preR = L.svg({ pane: 'pre', padding: 1 });
   G.shade = new Shade({ pane: 'shade', updateWhenZooming: false }).addTo(map); for (const k of ['obvod', 'cast', 'metro', ...PLACES, 'stops', 'lab', 'gps', 'pre']) G[k] = L.layerGroup().addTo(map);
   const cv = L.canvas({ pane: 'dots', tolerance: 8 });
   D.stops.forEach(s => { const o = s.o; o.mk = L.circleMarker(o.p, { renderer: cv, radius: 4 }).bindPopup(() => `<b>${esc(o.n)}</b><br>${esc(o.lines.join(', '))}<br><small>${gapInfo(o)}</small>${canHide(o) ? '' : '<br><b>Skrýš tu být nesmí.</b>'}<button type="button" data-a="go" data-v="${o.p}">Zaměřit sem</button><button type="button" data-a="${S.out[o.n] ? 'back' : 'kill'}" data-v="${esc(o.n)}">${S.out[o.n] ? 'Vrátit do hry' : 'Vyřadit ze hry'}</button>`); });
   ACT.kill = v => { S.out[v] = 1; map.closePopup(); refresh(); };
   drawLayers(); refresh(); whereAmI(); $('load').remove();
-  let raf = 0; map.on('move', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; drawPreview(); }); });
+  // Během zoomu zónu zvětšuje sám Leaflet. Překreslit ji smíme až potom, jinak by se měřítko započítalo dvakrát.
+  let raf = 0, zooming = false; map.on('zoomstart', () => { zooming = true; G.lab.clearLayers(); }); map.on('zoomend', () => { zooming = false; drawPreview(); });
+  map.on('move', () => { if (!raf && !zooming) raf = requestAnimationFrame(() => { raf = 0; if (!zooming) drawPreview(); }); });
   map.on('moveend', () => { whereAmI(); drawStops(); const f = document.activeElement; if ((tab === 'ask' && !S.pend || tab === 'reply') && !(f && /INPUT|TEXTAREA/.test(f.tagName) && f.value)) render(); });
   new ResizeObserver(() => map.invalidateSize({ animate: false })).observe($('map'));
   window.claude?.hot?.snapshot?.(() => S);
